@@ -186,6 +186,7 @@ export const CI_JOBS = {
   'test-extended': RUST,
   'release': RUST,
   'miri': RUST,
+  'miri-lib': RUST,
   'miri-integration': RUST,
   'build-budget': RUST,
   'build-budget-default': RUST,
