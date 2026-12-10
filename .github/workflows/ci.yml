@@ -491,7 +491,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ env.QUEUE_LITE != 'true' && env.SKIP_LANE != 'true' }}
 
-      # NOT the action's `targets:` input. `rust-toolchain.toml` pins 1.98.0, so every
+      # NOT the action's `targets:` input. `rust-toolchain.toml` pins 1.100.1, so every
       # cargo call resolves there while `targets:` would add wasm32 to `stable` instead,
       # and the build would fail with "can't find crate for `core`". `rustup target add`
       # honours the toolchain-file override, so it lands on whatever cargo actually uses.
@@ -729,12 +729,13 @@ jobs:
           pip install -e '.[dev]'
           pytest tests/test_integration.py
 
-  # The Miri lane is two REQUIRED jobs run in parallel (nidus-0bs); one serial job was
-  # every PR's longest pole at ~15 minutes. The split is a name filter, not a target
-  # list, so a new tests/*.rs file is covered automatically: `Miri` runs store:: (the
-  # lib's biggest module, ~145s locally) plus doctests; `Miri (integration)` runs
-  # `--tests --skip store::` — which INCLUDES the lib target (cargo's --tests does),
-  # so it is the exact complement (~230s locally, verified disjoint and total).
+  # The Miri lane is three REQUIRED jobs run in parallel (nidus-0bs, nidus-tka8). The
+  # split is a name filter, not a target list, so a new tests/*.rs file is covered
+  # automatically: `Miri` runs store:: plus doctests (~7m on CI); `Miri (lib)` runs the
+  # listed modules outside store:: (sql, filter, fts: ~5.5m on CI); `Miri
+  # (integration)` runs `--tests` (which INCLUDES the lib target) skipping store:: and
+  # those same filters, so the three are an exact partition by test name. Rebalance by
+  # moving a module between the two filter lists; keep the two lists identical.
   #
   # Both carry a `timeout-minutes` because these numbers rot silently and expensively: the
   # figures above read 132s/260s while the real jobs had drifted to 33m and 13m, and nothing
@@ -795,6 +796,51 @@ jobs:
           MIRIFLAGS: "-Zmiri-disable-isolation -Zmiri-permissive-provenance -Zmiri-ignore-leaks"
         run: cargo miri test --no-default-features --doc
 
+  miri-lib:
+    name: Miri (lib)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Lane guard — skip the work when no changed path exercises this job
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE_SHA"
+          files="$(git diff --name-only "$BASE_SHA" HEAD | paste -sd, -)"
+          if [ -n "$files" ] && [ "$(.claude/skills/nidus/bin/nidus-check ci-guard miri-lib --paths "$files")" = "skip" ]; then
+            echo "SKIP_LANE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install Miri
+        if: ${{ env.QUEUE_LITE != 'true' && env.SKIP_LANE != 'true' }}
+        run: |
+          rustup toolchain install nightly --component miri
+          rustup override set nightly
+          cargo miri setup
+
+      - uses: actions/cache@v5
+        if: ${{ env.QUEUE_LITE != 'true' && env.SKIP_LANE != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-miri-lib-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-miri-lib-
+
+      # These filters must equal the extra --skip list in `Miri (integration)`; store::
+      # is skipped here because the `Miri` job owns it.
+      - name: "Test with Miri (sql, filter, fts)"
+        if: ${{ env.QUEUE_LITE != 'true' && env.SKIP_LANE != 'true' }}
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation -Zmiri-permissive-provenance -Zmiri-ignore-leaks"
+        run: "cargo miri test --no-default-features --lib -- sql:: sql_tests:: filter:: fts:: --skip store::"
+
   miri-integration:
     name: Miri (integration)
     runs-on: ubuntu-latest
@@ -832,13 +878,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-miri-int-
 
-      # --tests includes the lib target, so this is everything the `Miri` job's
-      # store:: filter leaves out — the exact complement, with no target list to drift.
-      - name: "Test with Miri (everything outside store::)"
+      # --tests includes the lib target; the --skip list must equal `Miri (lib)`'s
+      # filters plus store::, so the three Miri jobs stay an exact partition.
+      - name: "Test with Miri (everything outside store::, sql, filter, fts)"
         if: ${{ env.QUEUE_LITE != 'true' && env.SKIP_LANE != 'true' }}
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation -Zmiri-permissive-provenance -Zmiri-ignore-leaks"
-        run: "cargo miri test --no-default-features --tests -- --skip store::"
+        run: "cargo miri test --no-default-features --tests -- --skip store:: --skip sql:: --skip sql_tests:: --skip filter:: --skip fts::"
 
   # The checker that decides which lanes a change needs and which repo laws it breaks
   # was never run by CI (#183), so every law and every selftest case was advisory. Two

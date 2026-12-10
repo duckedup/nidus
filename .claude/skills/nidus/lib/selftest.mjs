@@ -523,7 +523,7 @@ test('lanes: the ceilings script and env file are no longer unmapped', () => {
 // are pinned: docs-only skips, src runs, empty runs, unknown job throws.
 
 test('ci-guard: a docs/skill-only change skips the Rust jobs', () => {
-  for (const job of ['test', 'test-extended', 'miri', 'miri-integration', 'release', 'build-budget', 'build-budget-default', 'ceilings']) {
+  for (const job of ['test', 'test-extended', 'miri', 'miri-lib', 'miri-integration', 'release', 'build-budget', 'build-budget-default', 'ceilings']) {
     eq(ciGuard(job, ['docs/src/content/docs/api.md', '.claude/skills/nidus/SKILL.md', 'README.md']).run, false, `${job} skips`)
   }
 })
