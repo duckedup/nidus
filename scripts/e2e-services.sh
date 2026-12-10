@@ -33,7 +33,7 @@ up() {
 
     docker run -d --name "$MINIO_NAME" -p "${MINIO_PORT}:9000" \
         -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-        quay.io/minio/minio:latest server /data >/dev/null
+        cgr.dev/chainguard/minio@sha256:f0c756e741c11dc1f85618403c28c39915cd5618ce41437aac80dfdfc4579d6d server /data >/dev/null
     docker run -d --name "$VALKEY_NAME" -p "${VALKEY_PORT}:6379" \
         valkey/valkey:8-alpine >/dev/null
     # `-scheme http`: the emulator defaults to HTTPS with a self-signed cert, which the
